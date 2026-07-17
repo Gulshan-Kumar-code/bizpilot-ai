@@ -1,0 +1,397 @@
+// BizPilot AI - Phase 1: Core multi-tenant + auth schema
+// Later phases (Product, Order, Inventory, etc.) will extend this same schema file.
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+enum Role {
+  OWNER
+  MANAGER
+  EMPLOYEE
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String? // null for Google-only accounts
+  googleId     String?  @unique
+  name         String
+  avatarUrl    String?
+  isVerified   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships         Membership[]
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  notifications       Notification[]
+  activityLogs        ActivityLog[]
+
+  @@index([email])
+}
+
+model Business {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships Membership[]
+  profile     BusinessProfile?
+  categories  Category[]
+  products    Product[]
+  customers   Customer[]
+  orders      Order[]
+  inventoryLogs InventoryLog[]
+  invoices    Invoice[]
+  dailyMetrics DailyBusinessMetric[]
+  documents   Document[]
+  reminders   Reminder[]
+  invitations Invitation[]
+  activityLogs ActivityLog[]
+  notifications Notification[]
+}
+
+model BusinessProfile {
+  id             String   @id @default(cuid())
+  businessId     String   @unique
+  logoUrl        String?
+  phone          String?
+  email          String?
+  addressLine    String?
+  country        String?
+  timezone       String   @default("Asia/Karachi")
+  currency       String   @default("PKR")
+  taxRatePercent Decimal  @default(0) @db.Decimal(5, 2)
+  deliveryCharge Decimal  @default(0) @db.Decimal(10, 2)
+  workingHours   Json?
+  updatedAt      DateTime @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+}
+
+model Category {
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  createdAt  DateTime @default(now())
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([businessId, name])
+  @@index([businessId])
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  businessId  String
+  categoryId  String?
+  name        String
+  description String?
+  sku         String?
+  barcode     String?
+  price       Decimal  @db.Decimal(10, 2)
+  discountPct Decimal  @default(0) @db.Decimal(5, 2)
+  stock       Int      @default(0)
+  minStock    Int      @default(0)
+  tags        String[]
+  images      String[]
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  orderItems OrderItem[]
+  inventoryLogs InventoryLog[]
+
+  @@unique([businessId, sku])
+  @@index([businessId])
+  @@index([businessId, isActive])
+  @@index([businessId, categoryId])
+  @@index([businessId, createdAt])
+}
+
+model Customer {
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  phone      String?
+  email      String?
+  address    String?
+  notes      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  orders   Order[]
+
+  @@index([businessId])
+  @@index([businessId, phone])
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PACKED
+  SHIPPED
+  DELIVERED
+  RETURNED
+  CANCELLED
+}
+
+model Order {
+  id          String      @id @default(cuid())
+  businessId  String
+  customerId  String
+  status      OrderStatus @default(PENDING)
+  subtotal    Decimal     @db.Decimal(10, 2)
+  taxAmount   Decimal     @db.Decimal(10, 2)
+  deliveryFee Decimal     @db.Decimal(10, 2)
+  discount    Decimal     @default(0) @db.Decimal(10, 2)
+  total       Decimal     @db.Decimal(10, 2)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  business Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  customer Customer     @relation(fields: [customerId], references: [id])
+  items    OrderItem[]
+  timeline OrderEvent[]
+  invoice  Invoice?
+
+  @@index([businessId])
+  @@index([businessId, status])
+  @@index([businessId, createdAt])
+}
+
+model OrderItem {
+  id        String  @id @default(cuid())
+  orderId   String
+  productId String
+  quantity  Int
+  unitPrice Decimal @db.Decimal(10, 2)
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+}
+
+model OrderEvent {
+  id        String      @id @default(cuid())
+  orderId   String
+  status    OrderStatus
+  note      String?
+  createdAt DateTime    @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model InventoryLog {
+  id         String   @id @default(cuid())
+  businessId String
+  productId  String
+  change     Int      // positive = restock/return, negative = sale/manual deduction
+  reason     String   // ORDER_PLACED, ORDER_CANCELLED, ORDER_RETURNED, MANUAL_ADJUSTMENT
+  orderId    String?
+  note       String?
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, productId])
+  @@index([businessId, createdAt])
+}
+
+model Invoice {
+  id         String   @id @default(cuid())
+  businessId String
+  orderId    String   @unique
+  invoiceNo  String
+  pdfUrl     String?
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  order    Order    @relation(fields: [orderId], references: [id])
+
+  @@unique([businessId, invoiceNo])
+}
+
+// One row per business per calendar day. Computed once a day is fully in
+// the past (see analytics.service.ts) and then read-only — the dashboard
+// reads these rollups instead of scanning the full Order table every time,
+// which is what keeps it fast once a business has years of history.
+model DailyBusinessMetric {
+  id               String   @id @default(cuid())
+  businessId       String
+  date             DateTime @db.Date
+  revenue          Decimal  @db.Decimal(12, 2)
+  orderCount       Int
+  newCustomerCount Int
+  avgOrderValue    Decimal  @db.Decimal(10, 2)
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, date])
+  @@index([businessId, date])
+}
+
+enum DocumentStatus {
+  PROCESSING
+  READY
+  FAILED
+}
+
+model Document {
+  id         String         @id @default(cuid())
+  businessId String
+  title      String
+  fileUrl    String
+  status     DocumentStatus @default(PROCESSING)
+  errorMessage String?
+  createdAt  DateTime       @default(now())
+
+  business Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  chunks   DocumentChunk[]
+
+  @@index([businessId])
+}
+
+// The embedding column is created via raw SQL in the migration (Prisma
+// Client can't query/insert `vector` columns directly), so all reads/writes
+// to `embedding` go through $queryRaw / $executeRaw in the repository layer.
+// The model still declares it via Unsupported(...) so `prisma migrate dev`
+// knows the column exists and includes it when diffing schema changes.
+model DocumentChunk {
+  id         String                  @id @default(cuid())
+  documentId String
+  businessId String
+  chunkIndex Int
+  content    String
+  embedding  Unsupported("vector(1536)")?
+  createdAt  DateTime                @default(now())
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+  @@index([documentId])
+}
+
+model Reminder {
+  id         String    @id @default(cuid())
+  businessId String
+  note       String
+  dueAt      DateTime?
+  isDone     Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+}
+
+model Invitation {
+  id         String    @id @default(cuid())
+  businessId String
+  email      String
+  role       Role
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+  @@index([email])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  businessId String
+  userId     String?
+  action     String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, createdAt])
+}
+
+model Notification {
+  id         String   @id @default(cuid())
+  businessId String
+  userId     String
+  type       String
+  message    String
+  isRead     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([businessId])
+}
+
+model Membership {
+  id         String   @id @default(cuid())
+  userId     String
+  businessId String
+  role       Role
+  createdAt  DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, businessId])
+  @@index([businessId])
+  @@index([userId])
+}
+
+// Refresh tokens are stored HASHED, never in plaintext.
+// "family" links all tokens issued from a single login session so that
+// reuse of a revoked token invalidates the entire chain (replay defense).
+model RefreshToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  family    String
+  userId    String
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([family])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}

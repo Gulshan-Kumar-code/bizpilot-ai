@@ -1,0 +1,40 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy-web:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Deploys only if Vercel project vars are configured — lets this
+      # workflow exist in the repo from day one without breaking CI for
+      # anyone who hasn't set up hosting yet.
+      - name: Deploy to Vercel
+        if: ${{ vars.VERCEL_ORG_ID != '' }}
+        run: |
+          npm install -g vercel
+          vercel deploy --prod --token=${{ secrets.VERCEL_TOKEN }} --yes --cwd apps/web
+        env:
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+
+  deploy-api:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy API + worker to Railway
+        if: ${{ vars.RAILWAY_PROJECT_ID != '' }}
+        run: |
+          npm install -g @railway/cli
+          railway up --service api --detach
+          railway up --service worker --detach
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}

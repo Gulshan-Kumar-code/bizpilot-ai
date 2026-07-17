@@ -1,0 +1,35 @@
+services:
+  db:
+    # pgvector/pgvector ships Postgres 16 with the pgvector extension
+    # preinstalled — plain postgres:16-alpine does NOT include it, and
+    # `CREATE EXTENSION vector` would fail without this image (needed
+    # starting Phase 6 for document embeddings).
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bizpilot
+      POSTGRES_PASSWORD: bizpilot
+      POSTGRES_DB: bizpilot_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - bizpilot_db_data:/var/lib/postgresql/data
+
+  db-test:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bizpilot
+      POSTGRES_PASSWORD: bizpilot
+      POSTGRES_DB: bizpilot_test
+    ports:
+      - "5433:5432"
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+volumes:
+  bizpilot_db_data:
